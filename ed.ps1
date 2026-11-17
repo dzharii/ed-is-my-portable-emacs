@@ -13,18 +13,19 @@ installed spelling tools use local file checks only. Version pins: lib\Ed.Spelli
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [string]$Path
+    [string]$Path,
+
+    [switch]$Terminal
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ($env:OS -ne 'Windows_NT') {
-    throw 'This launcher currently supports Windows only.'
+. (Join-Path $PSScriptRoot 'lib/Ed.Common.ps1')
+. (Join-Path $PSScriptRoot 'lib/Ed.Spelling.ps1')
+if (-not $script:EdIsWindows -and -not $script:EdIsLinux) {
+    throw 'This launcher supports Windows and Linux only.'
 }
-
-. (Join-Path $PSScriptRoot 'lib\Ed.Common.ps1')
-. (Join-Path $PSScriptRoot 'lib\Ed.Spelling.ps1')
 
 function Stop-WithError {
     param(
@@ -43,7 +44,9 @@ function Stop-WithError {
 
 function ConvertTo-ElispString {
     param([Parameter(Mandatory)][string]$Value)
-    $escaped = $Value.Replace('\', '/').Replace('"', '\"')
+    if ($script:EdIsWindows) { $Value = $Value.Replace('\', '/') }
+    $escaped = $Value.Replace('\', '\\').Replace('"', '\"')
+    $escaped = $escaped.Replace("`n", '\n').Replace("`r", '\r').Replace("`t", '\t')
     return '"' + $escaped + '"'
 }
 
@@ -97,8 +100,8 @@ $currentBinFile = Join-Path $runtimeRoot 'current-bin.txt'
 
 if (-not (Test-Path -LiteralPath (Join-Path $initRoot 'init.el') -PathType Leaf)) {
     Stop-WithError -Title 'The emacs-init configuration folder is missing.' -Details @(
-        "Expected: $initRoot\init.el",
-        'Keep ed.cmd and ed.ps1 in the repository root.'
+        "Expected: $(Join-Path $initRoot 'init.el')",
+        'Keep the ed launchers and ed.ps1 in the repository root.'
     )
 }
 
@@ -124,8 +127,9 @@ $emacs = Resolve-EdEmacsExecutable -RuntimeRoot $runtimeRoot -CurrentBinFile $cu
 if (-not $emacs) {
     Write-Host ''
     Write-Host 'ed: portable Emacs is not installed yet.' -ForegroundColor Yellow
-    Write-Host '    The installer will download the official GNU Emacs Windows ZIP' -ForegroundColor White
-    Write-Host "    into $repoRoot\downloads and extract it under runtime." -ForegroundColor White
+    $distribution = if ($script:EdIsWindows) { 'official GNU Emacs Windows ZIP' } else { 'pinned community Emacs Linux AppImage' }
+    Write-Host "    The installer will download the $distribution" -ForegroundColor White
+    Write-Host "    into $(Join-Path $repoRoot 'downloads') and extract it under runtime." -ForegroundColor White
     Write-Host '    The installer will ask for approval before any download.' -ForegroundColor White
     Write-Host ''
 
@@ -139,7 +143,7 @@ if (-not $emacs) {
         }
         Stop-WithError -Title 'Portable Emacs installation did not complete.' -Details @(
             "Installer exit code: $installExitCode",
-            "You can retry with $repoRoot\install.cmd."
+            "You can retry with $(Join-Path $repoRoot 'install.ps1')."
         )
     }
 
@@ -157,11 +161,11 @@ try {
     Install-EdSpelling -RepositoryRoot $repoRoot
 }
 catch {
-    Write-Warning "ed: spelling tools unavailable: $($_.Exception.Message). Run install-spelling.cmd to retry."
+    Write-Warning "ed: spelling tools unavailable: $($_.Exception.Message). Run install-spelling.ps1 to retry."
 }
 Set-EdSpellingEnvironment -RepositoryRoot $repoRoot
 
-$startDirForElisp = $startDir.TrimEnd([char[]]@([char]92, [char]47)) + '/'
+$startDirForElisp = $startDir.TrimEnd([IO.Path]::DirectorySeparatorChar) + '/'
 $openedFileValue = if ($openFile) { 't' } else { 'nil' }
 $startupExpression = "(setq ed-start-dir $(ConvertTo-ElispString $startDirForElisp) ed-launch-opened-file $openedFileValue)"
 
@@ -176,11 +180,10 @@ if ($openFile) {
     $arguments += $openFile
 }
 
-$argumentString = ($arguments | ForEach-Object { ConvertTo-WindowsCommandLineArgument $_ }) -join ' '
 $emacsBinPath = Split-Path  $emacs -Parent
 
-if ($emacsBinPath -and $env:PATH -and -not($env:PATH.Contains(";$($emacsBinPath)"))) {
-     $env:PATH += ";$($emacsBinPath)";
+if ($emacsBinPath -and $emacsBinPath -cnotin ($env:PATH -split [IO.Path]::PathSeparator)) {
+    $env:PATH = $emacsBinPath + [IO.Path]::PathSeparator + $env:PATH
 }
 
 Write-Host 'ed: launching Emacs' -ForegroundColor Cyan
@@ -191,4 +194,30 @@ if ($openFile) {
     Write-Host "    file       : $openFile"
 }
 
-Start-Process -FilePath $emacs -ArgumentList $argumentString -WorkingDirectory $startDir | Out-Null
+if ($script:EdIsLinux) {
+    $hasGraphicalDisplay = $env:DISPLAY -or
+        ($env:WAYLAND_DISPLAY -and (Split-Path -Leaf $emacs) -ne 'AppRun')
+    if ($Terminal -or -not $hasGraphicalDisplay) {
+        Push-Location -LiteralPath $startDir
+        try {
+            & $emacs '--no-window-system' @arguments
+            exit $LASTEXITCODE
+        }
+        finally { Pop-Location }
+    }
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $emacs
+    $startInfo.WorkingDirectory = $startDir
+    $startInfo.UseShellExecute = $false
+    foreach ($argument in $arguments) { $startInfo.ArgumentList.Add($argument) }
+    [Diagnostics.Process]::Start($startInfo) | Out-Null
+}
+else {
+    if ($Terminal) {
+        $emacs = Join-Path $emacsBinPath 'emacs.exe'
+        & $emacs '-nw' @arguments
+        exit $LASTEXITCODE
+    }
+    $argumentString = ($arguments | ForEach-Object { ConvertTo-WindowsCommandLineArgument $_ }) -join ' '
+    Start-Process -FilePath $emacs -ArgumentList $argumentString -WorkingDirectory $startDir | Out-Null
+}

@@ -16,11 +16,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ($env:OS -ne 'Windows_NT') {
-    throw 'This PATH helper currently supports Windows only.'
-}
-
-. (Join-Path $PSScriptRoot 'lib\Ed.Common.ps1')
+. (Join-Path $PSScriptRoot 'lib/Ed.Common.ps1')
 
 function Read-EdConfirmation {
     param([Parameter(Mandatory)][string]$Question)
@@ -30,6 +26,24 @@ function Read-EdConfirmation {
 }
 
 $repoRoot = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd([char]92)
+if ($script:EdIsLinux) {
+    $binDirectory = Join-Path $HOME '.local/bin'
+    Write-Host "ed: link ed and ed-typos into $binDirectory (current user only)."
+    if (-not $Yes -and -not (Read-EdConfirmation -Question 'Create these user launcher links')) {
+        Write-Host 'User launchers were not changed.'
+        exit 2
+    }
+    Install-EdUserLaunchers -RepositoryRoot $repoRoot -BinDirectory $binDirectory
+    if ($binDirectory -cnotin ($env:PATH -split [IO.Path]::PathSeparator)) {
+        Write-Host 'Add this line to your shell profile, then open a new terminal:'
+        Write-Host '  export PATH="$HOME/.local/bin:$PATH"'
+    }
+    Write-Host 'ed: user launchers are ready. Run: ed' -ForegroundColor Green
+    exit 0
+}
+if (-not $script:EdIsWindows) {
+    throw 'This PATH helper supports Windows and Linux only.'
+}
 if (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'ed.cmd') -PathType Leaf)) {
     throw "ed.cmd was not found in the repository root: $repoRoot"
 }

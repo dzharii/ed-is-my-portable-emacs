@@ -1,5 +1,15 @@
 # Test tools
 
+`Test-Launcher.ps1` checks Windows/Linux runtime selection, stale records, paths
+with spaces, and safe, idempotent Linux user command links without touching the
+real user command directory. Launcher and spelling fixtures stay under ignored
+`temp/` and are removed after the checks.
+
+```powershell
+pwsh -NoProfile -File ./tools/Test-Launcher.ps1
+pwsh -NoProfile -File ./tools/Test-Spelling.ps1
+```
+
 `Test-PathSafety.ps1` exercises the shared PATH implementation against a temporary key below `HKCU\Software\ed-is-my-portable-emacs\Tests`. It never targets the real user PATH.
 
 ```powershell

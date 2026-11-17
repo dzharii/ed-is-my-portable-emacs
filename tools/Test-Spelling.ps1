@@ -35,7 +35,7 @@ function Install-EdTypos {
     Write-EdFixtureFile $Paths.TyposExe
 }
 
-$testRoot = Join-Path ([IO.Path]::GetTempPath()) ('ed-spelling-test-' + [guid]::NewGuid().ToString('N'))
+$testRoot = Join-Path $PSScriptRoot ('../temp/ed-spelling-test-' + [guid]::NewGuid().ToString('N'))
 $originalPath = $env:PATH
 $originalDictionary = $env:DICPATH
 $originalDefaultDictionary = $env:DICTIONARY
@@ -47,8 +47,15 @@ try {
     $paths = Get-EdSpellingPaths -RepositoryRoot $testRoot
     Assert-Ed ((Test-EdSpellingTool $paths Hunspell) -and (Test-EdSpellingTool $paths Typos)) 'first launch installs both tools and the dictionary'
     Assert-Ed ($script:installCounts.Hunspell -eq 1 -and $script:installCounts.Typos -eq 1) 'each missing tool is installed once'
-    Assert-Ed ($script:EdTyposArchive -eq "typos-v$script:EdTyposVersion-x86_64-pc-windows-msvc.zip") 'typos archive follows the central version pin'
-    Assert-Ed ($script:EdHunspellArchive -eq "hunspell-v$script:EdHunspellVersion.7z") 'Hunspell archive follows the central version pin'
+    if ($script:EdIsWindows) {
+        Assert-Ed ($script:EdTyposArchive -eq "typos-v$script:EdTyposVersion-x86_64-pc-windows-msvc.zip") 'Windows typos archive follows the central version pin'
+        Assert-Ed ($script:EdHunspellArchive -eq "hunspell-v$script:EdHunspellVersion.7z") 'Windows Hunspell archive follows the central version pin'
+    }
+    else {
+        Assert-Ed ($script:EdTyposArchive -like "typos-v$script:EdTyposVersion-*-unknown-linux-musl.tar.gz") 'Linux selects native typos rather than a Windows ZIP'
+        Assert-Ed ($script:EdHunspellArchive -eq "hunspell-$script:EdHunspellVersion.tar.gz") 'Linux selects pinned Hunspell source'
+        Assert-Ed ($paths.HunspellExe.EndsWith('/bin/hunspell') -and $paths.TyposExe.EndsWith('/typos')) 'Linux tool paths contain no Windows executable names'
+    }
 
     & {
         function New-Item { throw 'Warm launch must not create directories or enter installer setup.' }
@@ -69,7 +76,8 @@ try {
     }
     Assert-Ed ($env:DICPATH -eq $paths.Dictionary) 'Emacs receives the pinned dictionary through DICPATH'
     Assert-Ed ($env:DICTIONARY -eq 'en_US') 'Hunspell discovery has a default dictionary even without LANG'
-    $expectedPrefix = "$(Split-Path -Parent $paths.HunspellExe);$($paths.Typos);"
+    $separator = [IO.Path]::PathSeparator
+    $expectedPrefix = "$(Split-Path -Parent $paths.HunspellExe)$separator$($paths.Typos)$separator"
     Assert-Ed ($env:PATH.StartsWith($expectedPrefix)) 'Emacs receives both tool directories through its process PATH'
     Assert-Ed ($script:installCounts.Hunspell -eq 1 -and $script:installCounts.Typos -eq 1) 'cached launch bypasses all installer work'
 

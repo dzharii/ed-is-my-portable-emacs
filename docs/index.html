@@ -2,7 +2,7 @@
 # ============================================================
 #
 #   ed / portable Emacs
-#   Bootstrap installer for Windows
+#   Bootstrap installer for Windows and Linux
 #
 #   Source: https://github.com/dzharii/ed-is-my-portable-emacs
 #   Run:    iex (iwr -UseBasicParsing 'https://ed.awwtools.com/').Content
@@ -19,17 +19,21 @@ Write-Host '  ed / portable Emacs' -ForegroundColor Cyan
 Write-Host '  Installation bootstrap' -ForegroundColor Cyan
 Write-Host ''
 
-# 01 / Check Windows, Git, and the current directory.
+# 01 / Check the platform, Git, and the current directory.
 
-if ($env:OS -ne 'Windows_NT') { throw 'Run this installer in PowerShell on Windows.' }
+$windows = $env:OS -eq 'Windows_NT'
+$linux = -not $windows -and $PSVersionTable.PSEdition -eq 'Core' -and [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Runtime.InteropServices.OSPlatform]::Linux)
+if (-not $windows -and -not $linux) { throw 'Run this installer in PowerShell on Windows or Linux.' }
 if ((Get-Location).Provider.Name -ne 'FileSystem') { throw 'Run this installer from a filesystem directory.' }
-if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { throw 'Git for Windows is required: https://git-scm.com/downloads/win' }
+$git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $git) { throw 'Git is required: https://git-scm.com/downloads' }
 
-$currentDirectory = [IO.Path]::GetFullPath((Get-Location).ProviderPath).TrimEnd([char]92, [char]47)
-$driveRoot = [IO.Path]::GetPathRoot($currentDirectory).TrimEnd([char]92, [char]47)
-if ($currentDirectory.Equals($driveRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Choose a normal working directory instead of a drive root, then retry.' }
+$currentDirectory = [IO.Path]::GetFullPath((Get-Location).ProviderPath)
+$driveRoot = [IO.Path]::GetPathRoot($currentDirectory)
+if ($currentDirectory.TrimEnd([char]92, [char]47).Equals($driveRoot.TrimEnd([char]92, [char]47), [StringComparison]::OrdinalIgnoreCase)) { throw 'Choose a normal working directory instead of a filesystem root, then retry.' }
+$currentDirectory = $currentDirectory.TrimEnd([char]92, [char]47)
 
-foreach ($root in @($env:WINDIR, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData)) {
+foreach ($root in $(if ($windows) { @($env:WINDIR, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData) })) {
     if ([string]::IsNullOrWhiteSpace($root)) { continue }
     $protected = [IO.Path]::GetFullPath($root).TrimEnd([char]92, [char]47)
     if ($currentDirectory.Equals($protected, [StringComparison]::OrdinalIgnoreCase) -or $currentDirectory.StartsWith($protected + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "The current directory is a protected Windows location: $currentDirectory. Change to a user-owned directory and retry." }
@@ -42,8 +46,8 @@ $folderName = 'ed-is-my-portable-emacs'
 Write-Host "  Current directory: $currentDirectory"
 
 while ($true) {
-    if ($folderName -in @('.', '..') -or $folderName -match '[\\/:*?"<>|]' -or $folderName -match '[. ]$' -or $folderName -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)') {
-        Write-Host "  Invalid Windows folder name: $folderName" -ForegroundColor Yellow
+    if ($folderName -in @('.', '..') -or $folderName.Contains('/') -or ($windows -and ($folderName -match '[\\:*?"<>|]' -or $folderName -match '[. ]$' -or $folderName -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)'))) {
+        Write-Host "  Invalid folder name: $folderName" -ForegroundColor Yellow
     }
     else {
         $destination = Join-Path $currentDirectory $folderName
@@ -59,16 +63,17 @@ if ($confirmation -notin @('', 'y', 'Y', 'yes', 'YES', 'Yes')) { Write-Host 'Ins
 
 # 03 / Clone the repository. Do not inspect or reuse existing checkouts.
 
-& git.exe clone -- $repository $destination
+& $git.Source clone -- $repository $destination
 if ($LASTEXITCODE -ne 0) { throw "Git clone failed: $destination" }
 
 # 04 / Offer PATH registration and launch ed using its existing installer.
 
-& (Join-Path $destination 'add-to-path.cmd')
+$engine = (Get-Process -Id $PID).Path
+& $engine -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $destination 'add-to-path.ps1')
 if ($LASTEXITCODE -notin @(0, 2)) { throw 'PATH setup failed.' }
 
 Write-Host 'Launching ed...' -ForegroundColor Cyan
-& (Join-Path $destination 'ed.cmd')
+& $engine -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $destination 'ed.ps1')
 if ($LASTEXITCODE -ne 0) { throw "ed exited with code $LASTEXITCODE." }
 
 #-->
@@ -95,7 +100,7 @@ if ($LASTEXITCODE -ne 0) { throw "ed exited with code $LASTEXITCODE." }
 
       main.innerHTML = `
         <section class="hero">
-          <p class="kicker">Portable Emacs for Windows</p>
+          <p class="kicker">Portable Emacs for Windows and Linux</p>
           <h1>ed</h1>
           <p class="lede">
             A portable editor that installs itself.
@@ -106,7 +111,7 @@ if ($LASTEXITCODE -ne 0) { throw "ed exited with code $LASTEXITCODE." }
           <pre><code>iex (iwr -UseBasicParsing 'https://ed.awwtools.com/').Content</code></pre>
 
           <p>
-            Requires Git for Windows. Run this command from your preferred working directory. The installer creates a new repository folder there, offers PATH setup, and launches Emacs.
+            Requires Git and PowerShell (PowerShell 7 on Linux). Run this command from your preferred working directory. The installer creates a new repository folder there, offers user-only command setup, and launches Emacs. Linux x86_64 uses a verified community AppImage without sudo or FUSE.
           </p>
 
           <nav>

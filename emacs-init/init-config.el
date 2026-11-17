@@ -10,7 +10,10 @@
 (defvar ed-cache-dir
   (file-name-as-directory
    (expand-file-name "emacs-ed"
-                     (or (getenv "LOCALAPPDATA") temporary-file-directory)))
+                     (if (eq system-type 'windows-nt)
+                         (or (getenv "LOCALAPPDATA") temporary-file-directory)
+                       (or (getenv "XDG_CACHE_HOME")
+                           (expand-file-name "~/.cache/")))))
   "Local, non-synced cache directory (mirrors early-init.el).")
 
 ;; Configure the package archives used by the committed configuration.
@@ -141,13 +144,17 @@
       use-package-expand-minimally t)
 
 (defcustom ed-rust-treesit-grammar-url
-  "https://github.com/casouri/tree-sitter-module/releases/download/v2.5/libs-windows-x64.zip"
+  (if (eq system-type 'windows-nt)
+      "https://github.com/casouri/tree-sitter-module/releases/download/v2.5/libs-windows-x64.zip"
+    "https://github.com/casouri/tree-sitter-module/releases/download/v2.5/libs-linux-x64.zip")
   "Precompiled grammar bundle containing the Rust tree-sitter parser."
   :type 'string
   :group 'ed)
 
 (defcustom ed-rust-treesit-grammar-sha256
-  "6534e33876db02053b3a2ebe730489a4a4b2472a9eebe213e183e81a61a34bab"
+  (if (eq system-type 'windows-nt)
+      "6534e33876db02053b3a2ebe730489a4a4b2472a9eebe213e183e81a61a34bab"
+    "cfaf06f95bff797e65423e8a6a8c8b8482df927f96b387fe06f53bf0ba254fbd")
   "Expected SHA-256 checksum of `ed-rust-treesit-grammar-url'."
   :type 'string
   :group 'ed)
@@ -263,14 +270,17 @@
     (when (display-graphic-p)
       (catch 'done
         (dolist (family '("Cascadia Mono" "Cascadia Code" "JetBrains Mono"
-                          "Consolas" "Fira Code"))
+                          "Consolas" "Fira Code" "DejaVu Sans Mono"
+                          "Liberation Mono"))
           (when (find-font (font-spec :family family))
             (set-face-attribute 'default nil :family family :height 140)
             (throw 'done family))))
       (when (find-font (font-spec :family "Segoe UI Symbol"))
         (set-fontset-font t 'symbol (font-spec :family "Segoe UI Symbol") nil 'append))
-      (when (find-font (font-spec :family "Segoe UI Emoji"))
-        (set-fontset-font t 'emoji (font-spec :family "Segoe UI Emoji") nil 'prepend)))))
+      (let ((emoji (if (eq system-type 'windows-nt)
+                       "Segoe UI Emoji" "Noto Color Emoji")))
+        (when (find-font (font-spec :family emoji))
+          (set-fontset-font t 'emoji (font-spec :family emoji) nil 'prepend))))))
 
 (ed-apply-fonts)
 (add-hook 'after-make-frame-functions #'ed-apply-fonts)
@@ -650,6 +660,8 @@ The server may run Cargo checks and build scripts in the project."
 Verifies the download against `ed-rust-treesit-grammar-sha256' before
 installing it, and always cleans up its own temporary files."
     (let ((zip-file (make-temp-file "ed-rust-treesit-" nil ".zip"))
+          (library (if (eq system-type 'windows-nt)
+                       "libtree-sitter-rust.dll" "libtree-sitter-rust.so"))
           (extract-dir (make-temp-file "ed-rust-treesit-" t)))
       (unwind-protect
           (progn
@@ -661,13 +673,21 @@ installing it, and always cleans up its own temporary files."
               (unless (string-equal-ignore-case
                        actual ed-rust-treesit-grammar-sha256)
                 (error "ed: Rust grammar download failed checksum verification")))
-            (call-process "powershell" nil nil nil
-                          "-NoProfile" "-Command"
-                          (format "Expand-Archive -LiteralPath '%s' -DestinationPath '%s' -Force"
-                                  zip-file extract-dir))
+            (let ((engine (or (executable-find "pwsh")
+                              (executable-find "powershell")
+                              (error "ed: PowerShell is required to extract the Rust grammar"))))
+              (unless (eq 0
+                          (call-process
+                           engine nil "*ed-grammar-extraction*" nil
+                           "-NoLogo" "-NoProfile" "-Command"
+                           (format
+                            "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '%s' -DestinationPath '%s' -Force"
+                            (replace-regexp-in-string "'" "''" zip-file t t)
+                            (replace-regexp-in-string "'" "''" extract-dir t t))))
+                (error "ed: Rust grammar extraction failed; see *ed-grammar-extraction*")))
             (make-directory grammar-dir t)
-            (copy-file (expand-file-name "dist/libtree-sitter-rust.dll" extract-dir)
-                       (expand-file-name "libtree-sitter-rust.dll" grammar-dir)
+            (copy-file (expand-file-name (concat "dist/" library) extract-dir)
+                       (expand-file-name library grammar-dir)
                        t))
         (ignore-errors (delete-file zip-file))
         (ignore-errors (delete-directory extract-dir t)))))

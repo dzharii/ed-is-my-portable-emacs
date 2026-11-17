@@ -1,15 +1,15 @@
 #Requires -Version 5.1
 # Configuration: change the $Version default below, or run install.cmd -Version 30.2.
-# GNU supplies the matching checksum; no hash needs editing here.
+# Windows uses GNU's checksum file; the Linux release and checksum are pinned below.
 # Spelling versions/checksums live at the top of lib\Ed.Spelling.ps1.
 <#
 .SYNOPSIS
-Installs a verified portable GNU Emacs build for Windows.
+Installs a verified portable Emacs build for Windows or Linux.
 
 .DESCRIPTION
-Downloads the complete Windows ZIP from an official GNU mirror, verifies it
-against the GNU SHA-256 file, extracts it under runtime, and optionally adds the
-repository root to the current user's PATH.
+Downloads the complete Windows ZIP from an official GNU mirror or the pinned
+community Linux AppImage, verifies SHA-256, extracts under runtime, and optionally
+registers user-local launchers. Linux needs neither sudo nor FUSE.
 
 .PARAMETER Version
 GNU Emacs release to install.
@@ -41,11 +41,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ($env:OS -ne 'Windows_NT') {
-    throw 'This installer currently supports Windows only.'
+. (Join-Path $PSScriptRoot 'lib/Ed.Common.ps1')
+if (-not $script:EdIsWindows -and -not $script:EdIsLinux) {
+    throw 'This installer supports Windows and Linux only.'
 }
-
-. (Join-Path $PSScriptRoot 'lib\Ed.Common.ps1')
 
 [Net.ServicePointManager]::SecurityProtocol =
     [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -155,6 +154,22 @@ $mirrorBases = [ordered]@{
     GNU       = 'https://ftp.gnu.org/gnu'
 }
 
+if ($script:EdIsLinux) {
+    $architecture = (& uname -m).Trim()
+    $linuxHashes = @{
+        x86_64 = '9bce97b2f3638d9d74181d0ff6a8a8da79368aafe27727d6cd8519f1502aa31d'
+    }
+    if ($Version -ne '30.2' -or -not $linuxHashes.ContainsKey($architecture)) {
+        throw 'The pinned Linux build supports Emacs 30.2 on x86_64 only.'
+    }
+    # Lucid avoids loading host GTK/IBus modules against bundled GTK libraries.
+    $archiveName = "Emacs-$Version-lucid-$architecture.AppImage"
+    $archivePath = Join-Path $downloadRoot $archiveName
+    $versionRoot = Join-Path $runtimeRoot "emacs-$Version-linux-$architecture"
+    $linuxRelease = 'github-action-build-17008212441'
+    $linuxArchiveUri = "https://github.com/blahgeek/emacs-appimage/releases/download/$linuxRelease/$archiveName"
+}
+
 New-Item -ItemType Directory -Path $runtimeRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $downloadRoot -Force | Out-Null
 
@@ -178,6 +193,10 @@ else {
     Write-Host "  Archive: $archiveName" -ForegroundColor White
     Write-Host "  Download folder: $downloadRoot" -ForegroundColor White
     Write-Host "  Preferred mirror: $Mirror" -ForegroundColor White
+    if ($script:EdIsLinux) {
+        Write-Host '  Linux source: community build from blahgeek/emacs-appimage (not a GNU binary).' -ForegroundColor White
+        Write-Host '  The pinned AppImage is verified and extracted; no sudo or FUSE is needed.' -ForegroundColor White
+    }
     Write-Host ''
 
     if (-not (Read-Confirmation -Question "Download and install GNU Emacs $Version")) {
@@ -188,17 +207,28 @@ else {
     $downloadSucceeded = $false
     $lastError = $null
 
-    foreach ($mirrorName in (Get-MirrorOrder -Preferred $Mirror)) {
-        $baseUri = $mirrorBases[$mirrorName]
-        $releasePath = "emacs/windows/emacs-$majorVersion"
-        $checksumUri = Join-UriPath -BaseUri $baseUri -Segments @($releasePath, $checksumName)
-        $archiveUri = Join-UriPath -BaseUri $baseUri -Segments @($releasePath, $archiveName)
+    $sources = if ($script:EdIsLinux) { @('GitHub') } else { Get-MirrorOrder -Preferred $Mirror }
+    foreach ($mirrorName in $sources) {
+        if ($script:EdIsLinux) {
+            $archiveUri = $linuxArchiveUri
+        }
+        else {
+            $baseUri = $mirrorBases[$mirrorName]
+            $releasePath = "emacs/windows/emacs-$majorVersion"
+            $checksumUri = Join-UriPath -BaseUri $baseUri -Segments @($releasePath, $checksumName)
+            $archiveUri = Join-UriPath -BaseUri $baseUri -Segments @($releasePath, $archiveName)
+        }
 
-        Write-Section "Trying GNU mirror: $mirrorName"
+        Write-Section "Trying download source: $mirrorName"
         try {
-            Write-Step "Downloading checksum from $checksumUri"
-            Invoke-FileDownload -Uri $checksumUri -Destination $checksumPath
-            $expectedHash = Get-ExpectedHash -ChecksumFile $checksumPath -ArchiveName $archiveName
+            if ($script:EdIsLinux) {
+                $expectedHash = $linuxHashes[$architecture].ToUpperInvariant()
+            }
+            else {
+                Write-Step "Downloading checksum from $checksumUri"
+                Invoke-FileDownload -Uri $checksumUri -Destination $checksumPath
+                $expectedHash = Get-ExpectedHash -ChecksumFile $checksumPath -ArchiveName $archiveName
+            }
             Write-Ok "Expected SHA-256: $expectedHash"
 
             $needsArchiveDownload = $true
@@ -239,7 +269,7 @@ else {
     }
 
     if (-not $downloadSucceeded) {
-        throw "All GNU mirrors failed. Last error: $lastError"
+        throw "All download sources failed. Last error: $lastError"
     }
 
     Write-Section 'Extracting verified archive'
@@ -248,10 +278,23 @@ else {
 
     try {
         Write-Step "Extracting to staging folder: $stagingRoot"
-        Expand-Archive -LiteralPath $archivePath -DestinationPath $stagingRoot -Force
+        if ($script:EdIsLinux) {
+            & chmod u+x -- $archivePath
+            if ($LASTEXITCODE -ne 0) { throw 'Could not make the verified AppImage executable.' }
+            New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
+            Push-Location -LiteralPath $stagingRoot
+            try {
+                & $archivePath --appimage-extract | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "AppImage extraction failed (exit code $LASTEXITCODE)." }
+            }
+            finally { Pop-Location }
+        }
+        else {
+            Expand-Archive -LiteralPath $archivePath -DestinationPath $stagingRoot -Force
+        }
         $stagedExecutable = Find-EdEmacsExecutable -Root $stagingRoot
         if (-not $stagedExecutable) {
-            throw 'The verified archive did not contain runemacs.exe or emacs.exe.'
+            throw 'The verified archive did not contain an Emacs launcher for this platform.'
         }
 
         if (Test-Path -LiteralPath $versionRoot) {
@@ -276,10 +319,14 @@ else {
     Write-Ok "Emacs bin directory: $binDir"
 }
 
-$relativeBin = $binDir.Substring($runtimeRoot.Length).TrimStart([char]92)
+$relativeBin = $binDir.Substring($runtimeRoot.Length).TrimStart([char[]]@([char]92, [char]47))
 Set-Content -LiteralPath $currentBinFile -Value $relativeBin -Encoding ASCII
 
-if (-not $SkipPathPrompt) {
+if (-not $SkipPathPrompt -and $script:EdIsLinux) {
+    & (Join-Path $repoRoot 'add-to-path.ps1')
+    if ($LASTEXITCODE -notin @(0, 2)) { throw 'User launcher setup failed.' }
+}
+elseif (-not $SkipPathPrompt) {
     Write-Section 'Optional user PATH update'
     Write-Host '  The update preserves unexpanded registry references such as %USERPROFILE%.' -ForegroundColor Gray
     Write-Host "  Repository launcher path: $repoRoot" -ForegroundColor White
@@ -309,7 +356,8 @@ if (-not $SkipPathPrompt) {
 
 Write-Section 'Ready'
 Write-Host '  Launch in the current directory:' -ForegroundColor Gray
-Write-Host "    $repoRoot\ed.cmd" -ForegroundColor White
+$launcher = if ($script:EdIsWindows) { 'ed.cmd' } else { 'ed.sh' }
+Write-Host "    $(Join-Path $repoRoot $launcher)" -ForegroundColor White
 Write-Host ''
 Write-Host '  After adding the repository to PATH:' -ForegroundColor Gray
 Write-Host '    ed' -ForegroundColor White

@@ -2,6 +2,17 @@
 
 Set-StrictMode -Version Latest
 
+$script:EdIsWindows = $env:OS -eq 'Windows_NT'
+$script:EdIsLinux = -not $script:EdIsWindows -and
+    $PSVersionTable.PSEdition -eq 'Core' -and
+    [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+        [Runtime.InteropServices.OSPlatform]::Linux)
+
+function Get-EdEmacsNames {
+    if ($script:EdIsWindows) { return @('runemacs.exe', 'emacs.exe') }
+    return @('AppRun', 'emacs')
+}
+
 function Find-EdEmacsExecutable {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Root)
@@ -10,7 +21,7 @@ function Find-EdEmacsExecutable {
         return $null
     }
 
-    foreach ($name in @('runemacs.exe', 'emacs.exe')) {
+    foreach ($name in (Get-EdEmacsNames)) {
         $candidate = Get-ChildItem -LiteralPath $Root -Recurse -File -Filter $name -ErrorAction SilentlyContinue |
             Select-Object -First 1
         if ($candidate) {
@@ -33,7 +44,7 @@ function Resolve-EdEmacsExecutable {
         if (-not [string]::IsNullOrWhiteSpace($relativeBin) -and
             -not [IO.Path]::IsPathRooted($relativeBin)) {
             $recordedBin = Join-Path $RuntimeRoot $relativeBin
-            foreach ($name in @('runemacs.exe', 'emacs.exe')) {
+            foreach ($name in (Get-EdEmacsNames)) {
                 $candidate = Join-Path $recordedBin $name
                 if (Test-Path -LiteralPath $candidate -PathType Leaf) {
                     return $candidate
@@ -48,7 +59,8 @@ function Resolve-EdEmacsExecutable {
     }
 
     if (-not $SkipSystemPath) {
-        foreach ($name in @('runemacs', 'emacs')) {
+        $systemNames = if ($script:EdIsWindows) { @('runemacs', 'emacs') } else { @('emacs') }
+        foreach ($name in $systemNames) {
             $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue |
                 Select-Object -First 1
             if ($command) {
@@ -57,6 +69,42 @@ function Resolve-EdEmacsExecutable {
         }
     }
     return $null
+}
+
+function Install-EdUserLaunchers {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [string]$BinDirectory = (Join-Path $HOME '.local/bin')
+    )
+
+    $pending = @()
+    foreach ($name in @('ed', 'ed-typos')) {
+        $target = Join-Path $RepositoryRoot "$name.sh"
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+            throw "Launcher script is missing: $target"
+        }
+        $link = Join-Path $BinDirectory $name
+        $existing = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+        if ($existing) {
+            if ($existing.LinkType -eq 'SymbolicLink' -and
+                $existing.ResolveLinkTarget($false).FullName -ceq $target) {
+                continue
+            }
+            throw "Refusing to replace an existing command: $link"
+        }
+        $pending += [pscustomobject]@{ Link = $link; Target = $target }
+    }
+
+    # Preflight both commands before changing either; never replace Unix ed.
+    foreach ($entry in $pending) {
+        if ($PSCmdlet.ShouldProcess($entry.Link, "Link to $($entry.Target)")) {
+            & chmod u+x -- $entry.Target
+            if ($LASTEXITCODE -ne 0) { throw "Could not make $($entry.Target) executable." }
+            New-Item -ItemType Directory -Path $BinDirectory -Force | Out-Null
+            New-Item -ItemType SymbolicLink -Path $entry.Link -Target $entry.Target | Out-Null
+        }
+    }
 }
 
 function Get-EdComparablePath {

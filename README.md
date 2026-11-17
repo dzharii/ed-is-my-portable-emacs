@@ -1,4 +1,4 @@
-# ed portable Emacs for Windows
+# ed portable Emacs for Windows and Linux
 
 ---
 
@@ -6,9 +6,11 @@ A00 Purpose
 
 ---
 
-This repository keeps the launcher, installer, portable runtime, and Emacs configuration in predictable locations. Clone it on Windows, add the launcher to PATH once, then run `ed` from any directory. If neither a repository runtime nor an Emacs executable on PATH is available, `ed` explains the portable install and asks before downloading Emacs. The separate portable spelling tools are automatically provisioned on launch.
+This repository keeps the launcher, installer, portable runtime, and Emacs configuration in predictable locations. Clone it on Windows or Linux, register the launcher once, then run `ed` from any directory. If neither a repository runtime nor an Emacs executable on PATH is available, `ed` explains the portable install and asks before downloading Emacs. The separate spelling tools are automatically provisioned on launch.
 
-The installer defaults to GNU Emacs 30.2. Another two-part release can be selected with `-Version`, for example `install.cmd -Version 30.1`.
+The installer defaults to Emacs 30.2. Windows uses GNU's official ZIP; Linux x86_64 uses a pinned, SHA-256-verified community AppImage from [blahgeek/emacs-appimage](https://github.com/blahgeek/emacs-appimage). It is extracted locally, so neither sudo nor FUSE is required. The Lucid/X11 variant avoids bundled GTK versus host input-method library conflicts; Wayland desktops need XWayland. Existing Emacs installations should be version 30 or newer.
+
+On Windows, another two-part release can be selected with `-Version`, for example `install.cmd -Version 30.1`. Linux currently pins 30.2; changing it requires updating the release URL and checksum in `install.ps1`.
 
 ---
 
@@ -18,16 +20,17 @@ B00 Repository layout
 
 | Path | Role |
 | --- | --- |
-| `ed.cmd` and `ed.ps1` | Launcher kept outside the Emacs init directory. |
-| `install.cmd` and `install.ps1` | Verified Emacs download, extraction, and optional PATH setup. |
-| `install-spelling.cmd` and `install-spelling.ps1` | Portable Hunspell, US dictionary, and typos installation. |
-| `ed-typos.cmd` and `ed-typos.ps1` | Run the pinned portable typos as a standalone command. |
-| `add-to-path.cmd` and `add-to-path.ps1` | Standalone, current-user-only PATH setup. |
-| `lib/` | Shared runtime discovery and raw-registry PATH safety functions. |
+| `ed.ps1`, `ed.cmd`, `ed.sh` | Shared launcher, Windows wrapper, Linux wrapper. |
+| `install.ps1`, `install.cmd`, `install.sh` | Verified Emacs download, extraction, and optional user command setup. |
+| `install-spelling.ps1`, `.cmd`, `.sh` | Hunspell, US dictionary, and typos installation. |
+| `ed-typos.ps1`, `.cmd`, `.sh` | Run the pinned portable typos as a standalone command. |
+| `add-to-path.ps1`, `.cmd`, `.sh` | Standalone, current-user-only command setup. |
+| `lib/` | Shared runtime discovery, platform handling, spelling, and Windows registry PATH safety. |
 | `emacs-init/` | `early-init.el`, `init.el`, and the literate configuration. |
 | `runtime/` | Portable Emacs and spelling tool installations. Ignored by Git. |
-| `downloads/` | Downloaded ZIP and checksum files. Ignored by Git. |
-| `tools/` | PATH safety tests plus guarded Windows window, click, input, and screenshot utilities. |
+| `downloads/` | Downloaded archives, checksums, and Hunspell build log. Ignored by Git. |
+| `temp/` | Throwaway validation profiles, fixtures, and logs. Ignored by Git. |
+| `tools/` | Launcher and spelling regression checks, Windows PATH tests, and Windows GUI utilities. |
 | `docs/` | Static website source configured for [ed.awwtools.com](https://ed.awwtools.com/). |
 | `devdocs/inbox/` | Review notes, PATH design, font guidance, validation evidence, and next steps. |
 
@@ -37,7 +40,7 @@ C00 Quick start
 
 ---
 
-From the cloned repository:
+**Windows**, from the cloned repository:
 
 ```bat
 add-to-path.cmd
@@ -53,6 +56,32 @@ If no usable Emacs is available, the first run explains that GNU Emacs 30.2 is n
 
 To keep PATH untouched, run `ed.cmd` from the repository root instead.
 
+**Linux x86_64** requires PowerShell 7 (`pwsh` on PATH), Bash, and standard
+Linux utilities (`readlink`, `tar`, `chmod`). From the cloned repository:
+
+```sh
+./add-to-path.sh
+ed
+ed /path/to/project
+ed "/path/with spaces/README.md"
+ed -Terminal
+```
+
+Command setup creates `~/.local/bin/ed` and `~/.local/bin/ed-typos` symlinks to
+the `.sh` entry points; it never replaces existing commands or edits your shell
+profile. If `~/.local/bin` is not on PATH, it prints the line to add to your
+profile. This intentionally shadows the traditional Unix `ed` only in your
+user PATH, without touching `/usr/bin/ed`.
+
+To leave command setup untouched, run `./ed.sh` directly. The bundled Linux
+build automatically uses terminal mode without an X11/XWayland `DISPLAY`;
+a system Emacs can also use `WAYLAND_DISPLAY`. `-Terminal` forces terminal
+mode in a graphical session. Terminal mode stays attached and returns Emacs's
+exit code. Graphical mode opens a separate window.
+
+The `.sh` files only delegate to PowerShell. All launcher and installer logic
+is shared with Windows in the `.ps1` files.
+
 ---
 
 D00 Explicit install
@@ -65,7 +94,11 @@ D00 Explicit install
 install.cmd
 ```
 
-The default mirror order is the GNU redirector, the Berkeley mirror, the Waterloo mirror, and the main GNU server. A preferred starting mirror can be selected without losing fallback behavior:
+On Linux, use `./install.sh` (or `pwsh -NoProfile -File ./install.ps1`).
+`-Force` and `-SkipPathPrompt` work on both platforms. `-Mirror` only selects
+Windows GNU mirrors; Linux uses its pinned GitHub release.
+
+The default Windows mirror order is the GNU redirector, the Berkeley mirror, the Waterloo mirror, and the main GNU server. A preferred starting mirror can be selected without losing fallback behavior:
 
 ```bat
 install.cmd -Mirror Berkeley
@@ -127,7 +160,7 @@ Set `ed-rust-auto-eglot` to `nil` to keep startup manual. Other languages remain
 opt-in. On Windows, launch `ed` from a Visual Studio developer shell when Cargo
 build scripts require MSVC.
 
-Package, native compilation, backup, auto-save, Custom, and history data are written under `%LOCALAPPDATA%\emacs-ed` rather than into the Git repository. Any missing required ELPA package is installed during startup with bounded retry for transient network failures.
+Package, native compilation, backup, auto-save, Custom, and history data are written under `%LOCALAPPDATA%\emacs-ed` on Windows, or `$XDG_CACHE_HOME/emacs-ed` (default `~/.cache/emacs-ed`) on Linux, rather than into the Git repository. Any missing required ELPA package is installed during startup with bounded retry for transient network failures. Rust grammar downloads select a pinned `.dll` on Windows or `.so` on Linux.
 
 ---
 
@@ -139,15 +172,21 @@ No separate font installation is required on supported Windows systems. The conf
 
 Open [`devdocs/inbox/unicode-test.txt`](devdocs/inbox/unicode-test.txt) to verify symbols and emoji. Additional font guidance is in [`devdocs/inbox/FONTS.md`](devdocs/inbox/FONTS.md).
 
+On Linux, the font list also includes DejaVu Sans Mono and Liberation Mono;
+Noto Color Emoji is used when installed. Missing font families are skipped.
+
 ---
 
 H00 PATH safety
 
 ---
 
-`add-to-path.ps1` and the installer's optional PATH action modify only `HKCU\Environment\Path`. They read the raw registry value with `DoNotExpandEnvironmentNames`, preserve `REG_SZ` versus `REG_EXPAND_SZ`, avoid duplicates (including expanded equivalents), enforce the Windows length limit, verify the exact value after writing, and never touch the system PATH.
+On Windows, `add-to-path.ps1` and the installer's optional PATH action modify only `HKCU\Environment\Path`. They read the raw registry value with `DoNotExpandEnvironmentNames`, preserve `REG_SZ` versus `REG_EXPAND_SZ`, avoid duplicates (including expanded equivalents), enforce the Windows length limit, verify the exact value after writing, and never touch the system PATH.
 
 Only the stable repository root is added. Version-specific Emacs `bin` directories stay out of PATH, so changing the portable runtime does not require another PATH edit.
+
+On Linux, only the two user-local launcher symlinks are created, after confirmation.
+No registry, system PATH, shell profile, or system executable is modified.
 
 ---
 
@@ -156,6 +195,11 @@ I00 Security boundaries
 ---
 
 SHA-256 verification detects corruption and a mismatched archive. It does not provide the same publisher-authentication guarantee as verifying GNU's detached GPG signatures with a trusted signing key. GPG signature verification remains a recommended future enhancement.
+
+The Linux Emacs binary is a community build, not an official GNU binary. Its
+release and SHA-256 are pinned in `install.ps1`, rather than trusting a mutable
+latest-release URL. Linux support targets glibc-based x86_64 distributions;
+Alpine/musl and ARM Emacs bootstrap are not currently supported.
 
 The installer never performs a machine-wide installation and never writes the system PATH.
 
@@ -191,6 +235,14 @@ To install just one tool:
 install-spelling.cmd -Tool Hunspell
 install-spelling.cmd -Tool Typos
 ```
+
+On Linux, use `./install-spelling.sh` and `./ed-typos.sh` with the same
+arguments (or `ed-typos` after user command setup). Native `typos` is downloaded
+with a pinned checksum. Hunspell uses an existing `hunspell` when available;
+otherwise it builds verified Hunspell 1.7.3 source privately using `make`,
+`g++`, and `tar`, without installing system packages. The build log is
+`downloads/hunspell-build.log`. If those optional tools are absent, Emacs still
+starts and the launcher explains how to retry spelling setup.
 
 The literate `emacs-init/init-config.org` config enables Flyspell for prose and
 for comments/strings in source files, plus automatic asynchronous `typos`

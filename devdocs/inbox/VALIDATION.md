@@ -46,3 +46,48 @@ The included Windows automation tools were used against the repository runtime's
 - captured screenshots after each important state.
 
 Generated profiles, screenshots, archives, and runtimes are intentionally ignored by Git.
+
+---
+
+D00 Linux validation
+
+---
+
+Exercised on Debian 13 x86_64 with PowerShell 7.7.0 and no system Emacs:
+
+- declining installation through `ed.sh` returned 2 and created no runtime;
+- scripted approval downloaded the community Emacs 30.2 AppImage, verified its
+  pinned SHA-256, extracted through staging without sudo or FUSE, and recorded
+  the relative runtime location;
+- the final Lucid build verified as
+  `9bce97b2f3638d9d74181d0ff6a8a8da79368aafe27727d6cd8519f1502aa31d`;
+- a clean XDG profile installed all required packages and the verified Linux
+  Rust grammar; real GUI startup reported Emacs 30.2 and no init error;
+- native typos 1.47.0 and locally built Hunspell 1.7.3 installed successfully,
+  including the pinned LibreOffice dictionary;
+- file and directory names containing spaces, double quotes, and Unicode
+  survived argument passing; file startup selected the requested buffer;
+- directory and bare-command startup landed in Eshell at the requested or
+  invocation directory; the bottom Eshell toggle opened and closed;
+- real PTY sessions covered `-Terminal` with both files and directories and
+  automatic terminal mode without a graphical display;
+- `add-to-path.sh -Yes` installed the actual user-local `ed` and `ed-typos`
+  symlinks; running `ed` with the runtime temporarily moved aside approved,
+  verified and re-extracted the cached archive, then continued into Emacs;
+- warm installation and spelling checks reused local files; the regression
+  scripts passed for platform discovery, stale records, safe/idempotent user
+  command links, spelling provisioning, and failure handling;
+- PowerShell scripts and the website's PowerShell bootstrap parsed, all shell
+  wrappers passed `sh -n`, Lisp passed `check-parens`, and Org tangling kept the
+  generated configuration synchronized.
+
+Startup stderr, `*Messages*`, and `*Warnings*` were inspected under ignored
+`temp/`. The initial GTK AppImage exposed host IBus/bundled GLib incompatibility;
+switching the pinned build to Lucid removed those warnings. Clean package
+compilation produced an upstream warning that `embark-consult` was not yet
+installed; the package then installed successfully. Warm GUI/terminal startup
+and bootstrap continuation reported no startup errors or warnings.
+
+Windows-native registry and GUI tests were not rerun on this Linux host.
+Windows runtime-name selection was exercised using offline fixtures, and the
+existing Windows installer, wrapper, spelling pins, and registry paths remain.

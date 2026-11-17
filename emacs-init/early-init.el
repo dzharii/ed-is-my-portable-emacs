@@ -12,7 +12,10 @@
 (defvar ed-cache-dir
   (file-name-as-directory
    (expand-file-name "emacs-ed"
-                     (or (getenv "LOCALAPPDATA") temporary-file-directory)))
+                     (if (eq system-type 'windows-nt)
+                         (or (getenv "LOCALAPPDATA") temporary-file-directory)
+                       (or (getenv "XDG_CACHE_HOME")
+                           (expand-file-name "~/.cache/")))))
   "Local, non-synced directory for ed's packages, native-comp cache, backups.")
 
 (setq package-user-dir (expand-file-name "elpa/" ed-cache-dir))

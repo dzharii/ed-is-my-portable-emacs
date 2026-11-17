@@ -4,6 +4,7 @@
 /downloads/*
 !/downloads/.gitkeep
 /work/
+/temp/
 
 # Emacs generated state
 *.elc

@@ -50,3 +50,34 @@ D00 Recommended release regression
 ---
 
 Repeat the scenarios in `VALIDATION.md` in a disposable Windows account or CI runner for future launcher, installer, package-list, or Emacs-version changes. Persistent PATH acceptance should remain an explicit manual step; automated tests should continue using isolated temporary registry keys.
+
+---
+
+E00 Linux portability review
+
+---
+
+The launcher and spelling installers explicitly rejected Linux; executable
+discovery selected only `.exe` files, process quoting and PATH separators were
+Windows-specific, and user command setup required the registry. Rust grammar
+bootstrap also selected a Windows DLL and called `powershell` unconditionally.
+Linux package/state storage fell back to a temporary directory.
+
+The shared PowerShell scripts now select native runtimes and spelling tools,
+use platform-specific argument passing and PATH separators, extract the pinned
+Linux Rust `.so` using `pwsh`, and use the Linux XDG cache location. The `.sh`
+and existing `.cmd` files only delegate to PowerShell. Linux command setup
+creates user-local symlinks without replacing an existing command; the Windows
+raw-registry implementation is retained.
+
+GNU does not provide a matching portable Linux binary. Linux x86_64 therefore
+uses an explicitly identified community AppImage with a pinned release and
+SHA-256, extracted without FUSE. Real startup exposed a GTK/IBus ABI conflict
+in the GTK variant; the Lucid/X11 variant avoids loading those host GTK modules.
+It needs X11/XWayland for GUI use, otherwise the launcher stays in the terminal.
+ARM and musl Linux Emacs bootstrap remain outside the supported scope.
+
+Clean package compilation emitted an upstream Embark warning before
+`embark-consult` finished installing. Installation completed, the integration
+package was present, and subsequent startups had no warnings or init errors.
+This is distinct from the resolved GTK runtime warnings.

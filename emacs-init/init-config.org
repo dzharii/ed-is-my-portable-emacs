@@ -1251,6 +1251,67 @@ remain reusable independently of ETAGS.
          (length files)))))
 #+end_src
 
+* Git grep - recursive repository searches
+
+=M-x ed-git-grep= searches tracked files recursively under the current
+working directory.  =M-x ed-git-grep-root= searches the entire repository.
+Both display results through =compile=; use =C-x `= to visit the next match.
+
+Enter a term or regular expression, optionally with Git grep options:
+
+- =identifier= searches case-sensitively.
+- =-i identifier= ignores case.
+- =-F "some text"= searches for literal text.
+- =-i identifier -- '*.html'= restricts the search to matching file paths.
+
+Quote phrases and file masks so the shell passes them to Git intact.
+
+#+begin_src emacs-lisp
+  (defvar ed-git-grep-history nil
+    "Shared argument history for Git grep searches.")
+
+  (defun ed--git-grep (arguments &optional from-root)
+    "Search using shell ARGUMENTS, from the Git root if FROM-ROOT is non-nil."
+    (unless (executable-find "git")
+      (user-error "git is not available on `exec-path'"))
+    (let ((root (ed-git-root)))
+      (unless root
+        (user-error "Current directory is not inside a Git working tree"))
+      ;; Compilation remembers this directory to resolve relative result paths.
+      (let ((default-directory (if from-root root default-directory)))
+        (compile
+         (concat
+          ;; Keep file:line:match output for next-error; ANSI color escapes can
+          ;; break compilation's filename and line-number parsing.
+          "git --no-pager -c core.quotePath=false grep "
+          "--no-color --no-heading -rn "
+          ;; Preserve shell syntax for options, quoted phrases, and file masks.
+          arguments)))))
+
+  (defun ed-git-grep (arguments)
+    "Recursively search tracked files under the current directory.
+  Display matches through `compile'; navigate with `next-error'.
+
+  Enter a term or regular expression.  Add -i to ignore case, or -F
+  for literal matching.  Quote phrases and file masks, for example:
+    -i \"some text\" -- '*.html'"
+    (interactive
+     (list (read-shell-command
+            "Search directory ([-i] term [-- 'mask']): "
+            nil 'ed-git-grep-history)))
+    (ed--git-grep arguments))
+
+  (defun ed-git-grep-root (arguments)
+    "Recursively search tracked files throughout the current Git repository.
+  Search from the repository root without changing the current buffer's
+  working directory.  Arguments and navigation are as in `ed-git-grep'."
+    (interactive
+     (list (read-shell-command
+            "Search repository ([-i] term [-- 'mask']): "
+            nil 'ed-git-grep-history)))
+    (ed--git-grep arguments t))
+#+end_src
+
 * ed repository - Git status and push
 
 Manage the Git checkout containing this Emacs configuration, independently
@@ -1587,19 +1648,6 @@ Small personal helpers carried over from the old config (renamed =summon-= ->
       (user-error "This buffer does not visit a file")))
 #+end_src
 
-* Key bindings
-
-** Map F12 to insert semicolon at the end of the line
-#+begin_src emacs-lisp
-  (global-set-key (kbd "<f12>")
-  (lambda ()
-    (interactive)
-    ;; Keep cursor motion within this block (don't move the users cursor).
-    (save-excursion
-      ;; Typically mapped to the "End" key.
-      (call-interactively 'move-end-of-line)
-      (insert ";"))))
-#+end_src
 * End
 That's the whole config. To change anything, edit this file and run =M-x
 ed-reload-config= (or restart with =ed=).

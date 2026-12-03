@@ -895,6 +895,50 @@ The returned filenames are relative to ROOT."
        tags-file
        (length files)))))
 
+(defvar ed-git-grep-history nil
+  "Shared argument history for Git grep searches.")
+
+(defun ed--git-grep (arguments &optional from-root)
+  "Search using shell ARGUMENTS, from the Git root if FROM-ROOT is non-nil."
+  (unless (executable-find "git")
+    (user-error "git is not available on `exec-path'"))
+  (let ((root (ed-git-root)))
+    (unless root
+      (user-error "Current directory is not inside a Git working tree"))
+    ;; Compilation remembers this directory to resolve relative result paths.
+    (let ((default-directory (if from-root root default-directory)))
+      (compile
+       (concat
+        ;; Keep file:line:match output for next-error; ANSI color escapes can
+        ;; break compilation's filename and line-number parsing.
+        "git --no-pager -c core.quotePath=false grep "
+        "--no-color --no-heading -rn "
+        ;; Preserve shell syntax for options, quoted phrases, and file masks.
+        arguments)))))
+
+(defun ed-git-grep (arguments)
+  "Recursively search tracked files under the current directory.
+Display matches through `compile'; navigate with `next-error'.
+
+Enter a term or regular expression.  Add -i to ignore case, or -F
+for literal matching.  Quote phrases and file masks, for example:
+  -i \"some text\" -- '*.html'"
+  (interactive
+   (list (read-shell-command
+          "Search directory ([-i] term [-- 'mask']): "
+          nil 'ed-git-grep-history)))
+  (ed--git-grep arguments))
+
+(defun ed-git-grep-root (arguments)
+  "Recursively search tracked files throughout the current Git repository.
+Search from the repository root without changing the current buffer's
+working directory.  Arguments and navigation are as in `ed-git-grep'."
+  (interactive
+   (list (read-shell-command
+          "Search repository ([-i] term [-- 'mask']): "
+          nil 'ed-git-grep-history)))
+  (ed--git-grep arguments t))
+
 (require 'subr-x)
 
 (defconst ed--ed-git-status-buffer "*ed Git Status*"
@@ -1164,12 +1208,3 @@ Never pull, and stop immediately if a Git step fails."
       (progn (kill-new (file-truename buffer-file-name))
              (message "Copied %s" buffer-file-name))
     (user-error "This buffer does not visit a file")))
-
-(global-set-key (kbd "<f12>")
-(lambda ()
-  (interactive)
-  ;; Keep cursor motion within this block (don't move the users cursor).
-  (save-excursion
-    ;; Typically mapped to the "End" key.
-    (call-interactively 'move-end-of-line)
-    (insert ";"))))
